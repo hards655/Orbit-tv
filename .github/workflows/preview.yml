@@ -1,0 +1,46 @@
+name: Orbit TV five-minute compatibility preview
+on:
+  push:
+    paths:
+      - '.github/workflows/preview.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: playwright install --with-deps chromium
+      - name: Start temporary compatibility preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
+          chmod +x /tmp/cloudflared
+          export ORBIT_TOKEN="$(python -c 'import secrets; print(secrets.token_hex(8))')"
+          python server.py >/tmp/orbit.log 2>&1 &
+          server=$!
+          trap 'kill "$server" ${tunnel:-} 2>/dev/null || true' EXIT
+          for i in $(seq 1 40); do curl -fsS http://127.0.0.1:8080/ >/dev/null && break; sleep 1; done
+          curl -fsS -H "X-Orbit-Token: $ORBIT_TOKEN" http://127.0.0.1:8080/api/frame -o /tmp/frame.jpg
+          /tmp/cloudflared tunnel --url http://127.0.0.1:8080 --no-autoupdate >/tmp/tunnel.log 2>&1 &
+          tunnel=$!
+          url=""
+          for i in $(seq 1 60); do
+            url=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/tunnel.log | head -1 || true)
+            if [ -n "$url" ] && curl -fsS "$url/" >/dev/null; then break; fi
+            sleep 1
+          done
+          test -n "$url"
+          curl -fsS "$url/" >/dev/null
+          echo "Preview URL: $url"
+          echo "Access code: $ORBIT_TOKEN"
+          echo "Preview URL: $url" >> "$GITHUB_STEP_SUMMARY"
+          echo "Access code is available in the running job log." >> "$GITHUB_STEP_SUMMARY"
+          sleep 300
