@@ -1,8 +1,26 @@
-import secrets, time
+import secrets, time, os, subprocess, tempfile, threading, shutil
+from pathlib import Path
 from urllib.parse import urlencode
-from flask import request, jsonify, Response
+from flask import request, jsonify, Response, send_from_directory
 
 def install_native(app,call,token):
+    demo_dir=Path(tempfile.mkdtemp(prefix="orbit-demo-"))
+    demo_lock=threading.Lock()
+    def make_demo():
+        with demo_lock:
+            target=demo_dir/"demo.mp4"
+            if not target.exists():
+                tmp=demo_dir/"pending.mp4"
+                subprocess.run(["ffmpeg","-nostdin","-hide_banner","-loglevel","error","-y","-f","lavfi","-i","testsrc2=size=640x360:rate=25","-f","lavfi","-i","sine=frequency=440:sample_rate=44100","-t","12","-c:v","libx264","-profile:v","baseline","-pix_fmt","yuv420p","-c:a","aac","-movflags","+faststart",str(tmp)],check=True,timeout=40)
+                tmp.replace(target)
+            return target
+    @app.get("/msx/demo.mp4")
+    def demo_video():
+        try:
+            make_demo()
+            return send_from_directory(demo_dir,"demo.mp4",mimetype="video/mp4",conditional=True)
+        except (OSError,subprocess.SubprocessError):
+            return Response("FFmpeg unavailable",status=503)
     def url(path,**params):
         return request.host_url.rstrip("/")+"/msx/"+path+("?" + urlencode(params) if params else "")
     def button(label,action,**kw):
@@ -29,11 +47,15 @@ def install_native(app,call,token):
             button("Видео","content:"+url("media",k=k),icon="movie")])
     @app.get("/msx/diagnostic")
     def diagnostic():
-        return page("ORBIT | Диагностика",[button("JSON интерфейс доступен","info:MSX JSON OK"),button("JPEG тест","image:"+url("sample"))])
+        return page("ORBIT | Диагностика",[button("JSON интерфейс доступен","info:MSX JSON OK"),button("JPEG тест","image:"+url("sample")),button("Видео H.264 + AAC","video:"+url("demo.mp4"))])
     @app.get("/msx/sample")
     def sample():
-        # No remote browser content exposed before login.
-        return Response('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#123"/><text x="50" y="180" fill="white" font-size="40">Orbit TV</text></svg>',mimetype="image/svg+xml")
+        try:
+            make_demo()
+            data=subprocess.check_output(["ffmpeg","-nostdin","-loglevel","error","-i",str(demo_dir/"demo.mp4"),"-frames:v","1","-f","image2pipe","-vcodec","mjpeg","-"],timeout=10)
+            return Response(data,mimetype="image/jpeg")
+        except (OSError,subprocess.SubprocessError):
+            return Response(status=503)
     @app.get("/msx/login")
     def login():
         k=request.args.get("input","")
@@ -94,10 +116,10 @@ def install_native(app,call,token):
     def media():
         if not authorized(): return native_menu()
         ok,rows=call("media",{})
-        items=[button("Назад","content:"+url("view",k=token))]
+        items=[button("Назад","content:"+url("view",k=token)),button("Тест H.264/AAC","video:"+url("demo.mp4"))]
         if ok:
             for src in rows:
                 if src.startswith(("http://","https://")): items.append(button("Открыть видео","video:"+src))
-        if len(items)==1: items.append(button("Прямое видео не найдено","info:Нет совместимого потока"))
+        if len(items)==2: items.append(button("Прямое видео не найдено","info:Нет совместимого потока"))
         return page("ORBIT | Видео",items)
     return native_menu
