@@ -17,6 +17,7 @@ jobs:
           python-version: '3.12'
       - run: pip install -r requirements.txt
       - run: playwright install --with-deps chromium
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Start temporary compatibility preview
         shell: bash
         run: |
@@ -39,6 +40,9 @@ jobs:
           done
           test -n "$url"
           curl -fsS "$url/" >/dev/null
+          curl -fsS "$url/msx/menu.json" >/tmp/menu.json
+          curl -fsS "$url/msx/demo.mp4" -o /tmp/demo.mp4
+          ffprobe -v error -show_entries stream=codec_name -of csv=p=0 /tmp/demo.mp4
           echo "Preview URL: $url"
           echo "Access code: $ORBIT_TOKEN"
           echo "Preview URL: $url" >> "$GITHUB_STEP_SUMMARY"
