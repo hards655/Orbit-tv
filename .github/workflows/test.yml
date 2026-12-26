@@ -1,0 +1,25 @@
+name: Orbit browser smoke test
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: playwright install --with-deps chromium
+      - run: |
+          python -m py_compile server.py
+          ORBIT_TOKEN=test-only python server.py > /tmp/orbit.log 2>&1 &
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/ >/dev/null && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8080/msx/start.json
+          curl -fsS -H 'X-Orbit-Token: test-only' http://127.0.0.1:8080/api/frame -o /tmp/frame.jpg
+          file /tmp/frame.jpg
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/frame)" = 401
