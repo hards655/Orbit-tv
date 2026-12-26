@@ -1,8 +1,16 @@
 import os, threading, queue, secrets, subprocess, io
-from urllib.parse import urlsplit, quote_plus
+from urllib.parse import urlsplit, quote_plus, urlencode
+import time
+from werkzeug.middleware.proxy_fix import ProxyFix
 from flask import Flask, request, jsonify, Response, send_from_directory
 from playwright.sync_api import sync_playwright
 app=Flask(__name__)
+app.wsgi_app=ProxyFix(app.wsgi_app,x_proto=1)
+@app.after_request
+def cors(response):
+    response.headers["Access-Control-Allow-Origin"]="*"
+    response.headers["Cache-Control"]="no-store"
+    return response
 token=os.environ.get("ORBIT_TOKEN") or secrets.token_urlsafe(24)
 jobs=queue.Queue()
 def browser_worker():
@@ -25,6 +33,8 @@ def browser_worker():
                     if args["key"] in ("Enter","Backspace","Tab","Escape"): page.keyboard.press(args["key"])
                 elif cmd=="back": page.go_back(wait_until="domcontentloaded",timeout=15000)
                 elif cmd=="reload": page.reload(wait_until="domcontentloaded",timeout=15000)
+                elif cmd=="links":
+                    result.put((True,page.evaluate("""Array.from(document.querySelectorAll(\'a[href]\')).filter(a=>a.innerText.trim() && /^https?:/.test(a.href)).slice(0,60).map(a=>({title:a.innerText.trim().slice(0,120),url:a.href}))"""))); continue
                 elif cmd=="frame": result.put((True,page.screenshot(type="jpeg",quality=65,timeout=10000))); continue
                 elif cmd=="media":
                     result.put((True,page.evaluate("Array.from(document.querySelectorAll('video')).map(v=>v.currentSrc||v.src).filter(Boolean)"))); continue
@@ -42,7 +52,7 @@ def home(): return send_from_directory(".", "index.html")
 @app.route("/msx/start.json")
 def msx(): return jsonify(name="Orbit TV",version="1.0.0",parameter="content:"+request.host_url+"msx/menu.json")
 @app.route("/msx/menu.json")
-def menu(): return jsonify(type="list",headline="Orbit TV",items=[{"title":"Orbit Chromium","action":"link:"+request.host_url}])
+def menu(): return native_menu()
 @app.post("/api/action")
 def action():
     data=request.get_json() or {}; cmd=data.pop("cmd","")
@@ -53,6 +63,8 @@ def action():
 def frame():
     ok,val=call("frame",{})
     return Response(val,mimetype="image/jpeg",headers={"Cache-Control":"no-store"}) if ok else (jsonify(error=val),502)
+from native import install_native
+native_menu=install_native(app,call,token)
 if __name__=="__main__":
     print("Orbit token:",token,flush=True)
     threading.Thread(target=browser_worker,daemon=True).start()
